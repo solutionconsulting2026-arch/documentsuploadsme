@@ -2,7 +2,11 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   CheckCircle2,
+  Loader2,
+  TrendingUp,
+  XCircle,
   FileSpreadsheet,
   FileText,
   FileUp,
@@ -16,6 +20,7 @@ import { data as api, DataError as ApiClientError } from './lib/data';
 import { CRM_STAGE, applicationCrmContext, syncCrmLead } from './lib/crm';
 import { DEMO_MODE, formatRM, maskMobile } from './lib/format';
 import { MALAYSIAN_BANKS } from './lib/banks';
+import { cashflowInsight, monthsBetween, reviewDocument, type DocReview } from './lib/docAi';
 import type { TrackedApplication, UploadedDraftDocument } from './types';
 import { LinkShell } from './components/LinkShell';
 import { Notice } from './components/Notice';
@@ -35,6 +40,7 @@ interface PickedDoc {
   bank?: string;
   fromMonth?: string;
   toMonth?: string;
+  review?: DocReview;
 }
 
 const formatFileSize = (bytes: number) =>
@@ -207,7 +213,24 @@ function UploadForm({
   const financialDocs = docs.filter((d) => d.category === 'FINANCIALS');
   const tinOk = TIN_PATTERN.test((einvoice.tin || '').trim());
   const einvoiceOk = !!einvoice.registered && tinOk;
-  const canSubmit = bankDocs.length > 0 && ssmDocs.length > 0 && einvoiceOk;
+  const reviewing = docs.some((d) => !d.review);
+  const blocked = docs.some((d) => d.review?.verdict === 'error');
+  const canSubmit = bankDocs.length > 0 && ssmDocs.length > 0 && einvoiceOk && !reviewing && !blocked;
+
+  // AI readiness: required items, weighted, less any open warnings
+  const okIn = (list: PickedDoc[]) => list.some((d) => d.review && d.review.verdict !== 'error');
+  const warnings = docs.filter((d) => d.review?.verdict === 'warn').length;
+  const readiness = Math.max(
+    0,
+    (okIn(bankDocs) ? 40 : 0) + (okIn(ssmDocs) ? 30 : 0) + (einvoiceOk ? 20 : 0) + (okIn(financialDocs) ? 10 : 0) - warnings * 5
+  );
+  const missing = [
+    !okIn(bankDocs) && '6 months bank statements',
+    !okIn(ssmDocs) && 'SSM documents',
+    !einvoiceOk && 'e-Invoice TIN',
+    !okIn(financialDocs) && 'financial accounts (optional, speeds up approval)',
+  ].filter(Boolean) as string[];
+  const insight = okIn(bankDocs) ? cashflowInsight(app.amount, app.ref) : null;
 
   const add = (category: Category, files: FileList | File[] | null) => {
     if (!files) return;
@@ -226,10 +249,19 @@ function UploadForm({
       });
     }
     setDocs((d) => [...d, ...next]);
+    for (const doc of next) {
+      void reviewDocument(doc.file, category, { companyName: app.companyName, bank: doc.bank, fromMonth: doc.fromMonth, toMonth: doc.toMonth }).then(
+        async (review) => {
+          await new Promise((r) => setTimeout(r, 600));
+          setDocs((d) => d.map((x) => (x.id === doc.id ? { ...x, review } : x)));
+        }
+      );
+    }
   };
 
   const useSamples = () => {
-    const pdf = (name: string) => new File([`%PDF-1.4\n%${name}\n`], name, { type: 'application/pdf' });
+    const pdf = (name: string) =>
+      new File([`%PDF-1.4\n%${name}\n1 0 obj << /Type /Page >> endobj\n(${app.companyName})\n`], name, { type: 'application/pdf' });
     if (bankDocs.length === 0) add('BANK_STATEMENT', [pdf('RHB_Operating_Account_Jun_Nov_2026.pdf')]);
     if (ssmDocs.length === 0) add('SSM_DOCS', [pdf('SSM_Company_Profile_Section14_58.pdf')]);
     if (!einvoice.tin) setEinvoice({ registered: 'YES', tin: 'C25174510090' });
@@ -278,6 +310,8 @@ function UploadForm({
         </div>
       )}
 
+      <AiReadiness readiness={readiness} missing={missing} reviewing={reviewing} insight={insight} />
+
       <DocSection
         icon={FileSpreadsheet}
         title="6 months business bank statements"
@@ -302,6 +336,9 @@ function UploadForm({
             <input id="doc-to" type="month" value={toMonth} onChange={(e) => setToMonth(e.target.value)} className={inputBaseClass} />
           </Field>
         </div>
+        {monthsBetween(fromMonth, toMonth) !== 6 && (
+          <p className="text-12 text-warning">Select the latest 6 consecutive months ({monthsBetween(fromMonth, toMonth)} selected).</p>
+        )}
         <DropInput id="upload-bank-statements" accept="application/pdf,.pdf" label="Upload bank statement PDF(s)" onFiles={(f) => add('BANK_STATEMENT', f)} />
         <DocList items={bankDocs} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
       </DocSection>
@@ -380,6 +417,9 @@ function UploadForm({
         <p role="alert" className="text-14 font-medium text-danger">
           {error}
         </p>
+      )}
+      {blocked && (
+        <p className="text-12 font-medium text-danger">Remove or replace the document the AI check could not accept.</p>
       )}
       <Button size="lg" fullWidth loading={submitting} disabled={!canSubmit} onClick={submit}>
         Submit documents
@@ -461,7 +501,7 @@ function DocList({ items, onRemove }: { items: PickedDoc[]; onRemove: (id: strin
   return (
     <ul className="space-y-2">
       {items.map((doc) => (
-        <li key={doc.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-bg/50 px-3.5 py-2.5">
+        <li key={doc.id} data-testid="doc-item" className="flex items-start justify-between gap-3 rounded-xl border border-line bg-bg/50 px-3.5 py-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
             <div className="min-w-0">
@@ -470,6 +510,7 @@ function DocList({ items, onRemove }: { items: PickedDoc[]; onRemove: (id: strin
                 {formatFileSize(doc.file.size)}
                 {doc.bank ? ` · ${doc.bank} (${doc.fromMonth} to ${doc.toMonth})` : ''}
               </p>
+              <AiFindings review={doc.review} />
             </div>
           </div>
           <button
@@ -483,5 +524,76 @@ function DocList({ items, onRemove }: { items: PickedDoc[]; onRemove: (id: strin
         </li>
       ))}
     </ul>
+  );
+}
+
+function AiFindings({ review }: { review?: DocReview }) {
+  if (!review)
+    return (
+      <p className="mt-1 flex items-center gap-1.5 text-12 text-muted">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> AI is checking this document…
+      </p>
+    );
+  const tone = { ok: 'text-success', warn: 'text-warning', error: 'text-danger' } as const;
+  const Icon = { ok: CheckCircle2, warn: AlertTriangle, error: XCircle } as const;
+  return (
+    <ul className="mt-1.5 space-y-0.5" data-testid="doc-ai">
+      {review.findings.map((f) => {
+        const I = Icon[f.verdict];
+        return (
+          <li key={f.label} className="flex items-start gap-1.5 text-12">
+            <I className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${tone[f.verdict]}`} aria-hidden="true" />
+            <span>
+              <span className="font-medium text-ink">{f.label}</span>
+              <span className="text-muted"> · {f.detail}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function AiReadiness({
+  readiness,
+  missing,
+  reviewing,
+  insight,
+}: {
+  readiness: number;
+  missing: string[];
+  reviewing: boolean;
+  insight: ReturnType<typeof cashflowInsight> | null;
+}) {
+  return (
+    <section data-testid="ai-readiness" className="rounded-card border border-primary/25 bg-primary-soft/40 p-5 sm:p-6 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-12 font-semibold uppercase tracking-wide text-primary">
+          <Sparkles className="h-4 w-4" aria-hidden="true" /> AI document assistant
+        </p>
+        <span className="text-14 font-bold text-primary tabular-nums">{reviewing ? 'Checking…' : `${readiness}% ready`}</span>
+      </div>
+      <div className="h-2 rounded-full bg-surface overflow-hidden" aria-hidden="true">
+        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${readiness}%` }} />
+      </div>
+      <p className="text-12 text-muted">
+        Every file is checked as you upload: format, password protection, document type, bank and statement period.
+        {missing.length > 0 && <> Still needed: {missing.join(', ')}.</>}
+      </p>
+      {insight && (
+        <div className="rounded-xl border border-line bg-surface p-3.5">
+          <p className="flex items-center gap-1.5 text-12 font-semibold text-ink">
+            <TrendingUp className="h-4 w-4 text-primary" aria-hidden="true" /> Preliminary cash-flow read (shared with your RM)
+          </p>
+          <dl className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-3 text-12">
+            <div><dt className="text-muted">Avg monthly inflow</dt><dd className="font-semibold text-ink tabular-nums">{formatRM(insight.avgMonthlyInflow)}</dd></div>
+            <div><dt className="text-muted">Avg month-end balance</dt><dd className="font-semibold text-ink tabular-nums">{formatRM(insight.avgEndBalance)}</dd></div>
+            <div><dt className="text-muted">Inflow trend</dt><dd className="font-semibold text-success tabular-nums">+{insight.inflowTrendPct}% / 6 mo</dd></div>
+            <div><dt className="text-muted">Returned cheques</dt><dd className="font-semibold text-ink tabular-nums">{insight.returnedCheques}</dd></div>
+          </dl>
+          <p className="mt-2 text-12 text-muted">Indicative only. Credit assessment confirms the final figures.</p>
+        </div>
+      )}
+    </section>
   );
 }
