@@ -1,14 +1,29 @@
 import { useState } from 'react';
-import { FileUp } from 'lucide-react';
+import { FileUp, RotateCcw } from 'lucide-react';
 import { LinkShell } from './components/LinkShell';
 import { Notice } from './components/Notice';
 import { Button } from './components/Button';
 import { Field, inputBaseClass } from './components/Field';
-import { OtpGate, UploadForm } from './DocumentUploadLink';
+import { OtpGate, UploadForm, type PickedDoc } from './DocumentUploadLink';
 import { formatRM } from './lib/format';
 import { syncToLead, type LeadLink, type LeadSyncResult } from './lib/lead';
 
 const MOBILE_RE = /^(\+?60|0)1\d{8,9}$/;
+
+const DOC_LABEL = { BANK_STATEMENT: 'Bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'Financial accounts' } as const;
+const DOC_PREFIX = { BANK_STATEMENT: 'BankStatement', SSM_DOCS: 'SSM', FINANCIALS: 'Financials' } as const;
+const safe = (v: string) => v.replace(/[^A-Za-z0-9.-]+/g, '_').replace(/^_+|_+$/g, '');
+
+/**
+ * CRM file name: document type first so the CRM can map it to the right field,
+ * then bank and period for statements, then the customer's own file name.
+ */
+const crmFileName = (d: PickedDoc) =>
+  [DOC_PREFIX[d.category], d.category === 'BANK_STATEMENT' && d.bank, d.category === 'BANK_STATEMENT' && d.fromMonth && `${d.fromMonth}_to_${d.toMonth}`, d.file.name]
+    .filter(Boolean)
+    .map((p) => safe(String(p)))
+    .join('_')
+    .replace(new RegExp(`^(${DOC_PREFIX[d.category]})_\\1_`, 'i'), '$1_');
 
 /**
  * Document upload opened from the CRM with ?leadid=. After an OTP the customer
@@ -54,6 +69,16 @@ export function LeadDocumentsLink({ link }: { link: LeadLink }) {
         </dl>
       </section>
 
+      {link.docs.length > 0 && !result && (
+        <section className="flex gap-3 rounded-card border border-warning/40 bg-warning/5 p-4" data-testid="reupload-banner">
+          <RotateCcw className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
+          <div className="text-14">
+            <p className="font-semibold text-ink">Your RM asked you to re-upload: {link.docs.map((d) => DOC_LABEL[d]).join(', ')}</p>
+            {link.note && <p className="mt-0.5 text-muted">“{link.note}”</p>}
+          </div>
+        </section>
+      )}
+
       {result ? (
         <Notice
           tone={result.failed.length || result.statusError ? 'warning' : 'success'}
@@ -94,10 +119,11 @@ export function LeadDocumentsLink({ link }: { link: LeadLink }) {
       ) : (
         <UploadForm
           app={{ ref: link.leadId || 'online', companyName: company, amount: link.amount }}
+          only={link.docs.length ? link.docs : undefined}
           onSubmit={async (docs) => {
             const res = await syncToLead(
               link.leadId,
-              docs.map((d) => ({ fileName: d.file.name, blob: d.file })),
+              docs.map((d) => ({ fileName: crmFileName(d), blob: d.file })),
               { advance: link.advance, fields: { ekyc: 'Completed' } }
             );
             if (res.uploaded.length === 0) throw new Error('Your documents could not reach the bank. Please try again.');

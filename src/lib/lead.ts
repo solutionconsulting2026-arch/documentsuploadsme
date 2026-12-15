@@ -31,7 +31,21 @@ export interface LeadLink {
   company: string;
   amount?: number;
   advance: boolean;
+  /** Re-upload: only these document types were requested (docs=bank,ssm,fin). Empty = full upload. */
+  docs: ('BANK_STATEMENT' | 'SSM_DOCS' | 'FINANCIALS')[];
+  /** Optional note from the RM explaining the re-upload (note=…). */
+  note: string;
 }
+
+const DOC_ALIASES: Record<string, LeadLink['docs'][number]> = {
+  bank: 'BANK_STATEMENT',
+  statement: 'BANK_STATEMENT',
+  statements: 'BANK_STATEMENT',
+  ssm: 'SSM_DOCS',
+  fin: 'FINANCIALS',
+  financials: 'FINANCIALS',
+  accounts: 'FINANCIALS',
+};
 
 /**
  * Reads ?leadid= and the optional pre-fill values. Without a (numeric) lead ID the
@@ -55,6 +69,16 @@ export function readLeadLink(search = window.location.search, hash = window.loca
     company: get(/^company$/i).slice(0, 120),
     amount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
     advance: get(/^advance$/i) !== '0',
+    docs: [
+      ...new Set(
+        get(/^docs?$/i)
+          .toLowerCase()
+          .split(/[,\s]+/)
+          .map((d) => DOC_ALIASES[d])
+          .filter((d): d is LeadLink['docs'][number] => !!d)
+      ),
+    ],
+    note: get(/^(note|reason)$/i).slice(0, 160),
   };
 }
 
