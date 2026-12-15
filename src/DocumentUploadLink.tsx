@@ -221,10 +221,14 @@ export function OtpGate({ mobile, onVerified }: { mobile?: string; onVerified: (
 export function UploadForm({
   app,
   onSubmit,
+  only,
 }: {
   app: UploadContext;
   onSubmit: (docs: PickedDoc[], einvoice: EInvoice) => Promise<void>;
+  /** Re-upload: show and require only these document types (no e-Invoice step). */
+  only?: Category[];
 }) {
+  const shows = (c: Category) => !only || only.includes(c);
   const [docs, setDocs] = useState<PickedDoc[]>([]);
   const [bank, setBank] = useState('RHB Bank');
   const [fromMonth, setFromMonth] = useState('2026-06');
@@ -240,16 +244,23 @@ export function UploadForm({
   const einvoiceOk = !!einvoice.registered && tinOk;
   const reviewing = docs.some((d) => !d.review);
   const blocked = docs.some((d) => d.review?.verdict === 'error');
-  const canSubmit = bankDocs.length > 0 && ssmDocs.length > 0 && einvoiceOk && !reviewing && !blocked;
+  const canSubmit = only
+    ? only.every((c) => docs.some((d) => d.category === c)) && !reviewing && !blocked
+    : bankDocs.length > 0 && ssmDocs.length > 0 && einvoiceOk && !reviewing && !blocked;
 
   // AI readiness: required items, weighted, less any open warnings
   const okIn = (list: PickedDoc[]) => list.some((d) => d.review && d.review.verdict !== 'error');
   const warnings = docs.filter((d) => d.review?.verdict === 'warn').length;
-  const readiness = Math.max(
+  const LABEL: Record<Category, string> = { BANK_STATEMENT: '6 months bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'financial accounts' };
+  const readiness = only
+    ? Math.max(0, Math.round((only.filter((c) => okIn(docs.filter((d) => d.category === c))).length / only.length) * 100) - warnings * 5)
+    : Math.max(
     0,
     (okIn(bankDocs) ? 40 : 0) + (okIn(ssmDocs) ? 30 : 0) + (einvoiceOk ? 20 : 0) + (okIn(financialDocs) ? 10 : 0) - warnings * 5
   );
-  const missing = [
+  const missing = only
+    ? only.filter((c) => !okIn(docs.filter((d) => d.category === c))).map((c) => LABEL[c])
+    : [
     !okIn(bankDocs) && '6 months bank statements',
     !okIn(ssmDocs) && 'SSM documents',
     !einvoiceOk && 'e-Invoice TIN',
@@ -287,9 +298,10 @@ export function UploadForm({
   const useSamples = () => {
     const pdf = (name: string) =>
       new File([`%PDF-1.4\n%${name}\n1 0 obj << /Type /Page >> endobj\n(${app.companyName})\n`], name, { type: 'application/pdf' });
-    if (bankDocs.length === 0) add('BANK_STATEMENT', [pdf('RHB_Operating_Account_Jun_Nov_2026.pdf')]);
-    if (ssmDocs.length === 0) add('SSM_DOCS', [pdf('SSM_Company_Profile_Section14_58.pdf')]);
-    if (!einvoice.tin) setEinvoice({ registered: 'YES', tin: 'C25174510090' });
+    if (shows('BANK_STATEMENT') && bankDocs.length === 0) add('BANK_STATEMENT', [pdf('RHB_Operating_Account_Jun_Nov_2026.pdf')]);
+    if (shows('SSM_DOCS') && ssmDocs.length === 0) add('SSM_DOCS', [pdf('SSM_Company_Profile_Section14_58.pdf')]);
+    if (only?.includes('FINANCIALS') && financialDocs.length === 0) add('FINANCIALS', [pdf('Management_Accounts_FY2025.pdf')]);
+    if (!only && !einvoice.tin) setEinvoice({ registered: 'YES', tin: 'C25174510090' });
   };
 
   const submit = async () => {
@@ -318,6 +330,7 @@ export function UploadForm({
 
       <AiReadiness readiness={readiness} missing={missing} reviewing={reviewing} insight={insight} />
 
+      {shows('BANK_STATEMENT') && (
       <DocSection
         icon={FileSpreadsheet}
         title="6 months business bank statements"
@@ -348,7 +361,9 @@ export function UploadForm({
         <DropInput id="upload-bank-statements" accept="application/pdf,.pdf" label="Upload bank statement PDF(s)" onFiles={(f) => add('BANK_STATEMENT', f)} />
         <DocList items={bankDocs} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
       </DocSection>
+      )}
 
+      {shows('SSM_DOCS') && (
       <DocSection icon={FolderCheck} title="SSM registration documents" hint="Corporate Profile / Section 14, 17, 58" count={ssmDocs.length} required>
         <DropInput
           id="upload-ssm-docs"
@@ -358,7 +373,9 @@ export function UploadForm({
         />
         <DocList items={ssmDocs} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
       </DocSection>
+      )}
 
+      {shows('FINANCIALS') && (
       <DocSection icon={FileText} title="Financial / management accounts" hint="Optional · latest FY" count={financialDocs.length}>
         <DropInput
           id="upload-financials"
@@ -368,7 +385,9 @@ export function UploadForm({
         />
         <DocList items={financialDocs} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
       </DocSection>
+      )}
 
+      {!only && (
       <section className="rounded-card border border-line bg-surface p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-3.5">
           <div className="flex items-start gap-2.5">
@@ -418,6 +437,7 @@ export function UploadForm({
           />
         </Field>
       </section>
+      )}
 
       {error && (
         <p role="alert" className="text-14 font-medium text-danger">

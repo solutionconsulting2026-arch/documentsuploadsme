@@ -38,7 +38,11 @@ Like the site visit app, this app opens straight from the CRM with the lead ID i
 https://documentsuploadsme.vercel.app/?leadid=<LeadId>
 ```
 
-Optional parameters pre-fill the screen: `name`, `mykad`, `mobile`, `company`, `amount`.
+Optional parameters pre-fill the screen: `company`, `amount`, `mobile`.
+
+**Re-upload of rejected documents:** `&docs=bank,ssm,fin` shows and requires only those sections, with a banner; `&note=` adds the RM's reason. Use `&advance=0` so the lead's status is not moved.
+
+**Mapping to CRM fields:** each file is attached with its document type first in the name (`BankStatement_<bank>_<from>_to_<to>_…`, `SSM_…`, `Financials_…`), so the CRM can map it to the right field.
 `advance=0` attaches the files to the lead without moving its status (use it when several business owners each get a link and only the last should move the lead on).
 
 Files are attached to the lead (CRMNEXT document API) and the lead moves to its next status. CRM calls go through the main SME Financing app's `/api/crm` proxy, which holds the CRM credentials and accepts browser calls only from this app's domain. No CRM credentials are kept in this repository or this Vercel project.
