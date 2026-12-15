@@ -47,7 +47,7 @@ export function LeadDocumentsLink({ link }: { link: LeadLink }) {
           <div>
             <dt className="text-12 text-muted">Application</dt>
             <dd className="font-medium text-ink tabular-nums" data-testid="lead-ref">
-              Lead {link.leadId}
+              {link.leadId ? `Lead ${link.leadId}` : 'Online application'}
               {link.amount ? ` · ${formatRM(link.amount)}` : ''}
             </dd>
           </div>
@@ -59,7 +59,9 @@ export function LeadDocumentsLink({ link }: { link: LeadLink }) {
           tone={result.failed.length || result.statusError ? 'warning' : 'success'}
           title="Documents received"
           text={
-            result.failed.length || result.statusError
+            result.notLinked
+              ? `${result.uploaded.length} file(s) received and checked. You can close this page.`
+              : result.failed.length || result.statusError
               ? `${result.uploaded.length} file(s) reached the bank.${result.failed.length ? ` ${result.failed.length} could not be sent yet.` : ''} Your RM will follow up.`
               : `${result.uploaded.length} file(s) are with your RM${result.statusName ? ` and your application is now at "${result.statusName}"` : ''}. You can close this page.`
           }
@@ -91,7 +93,7 @@ export function LeadDocumentsLink({ link }: { link: LeadLink }) {
         <OtpGate mobile={mobile} onVerified={() => setVerified(true)} />
       ) : (
         <UploadForm
-          app={{ ref: link.leadId, companyName: company, amount: link.amount }}
+          app={{ ref: link.leadId || 'online', companyName: company, amount: link.amount }}
           onSubmit={async (docs) => {
             const res = await syncToLead(
               link.leadId,
