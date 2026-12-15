@@ -33,7 +33,7 @@ const TIN_PATTERN = /^[A-Z]{1,2}\d{8,11}$/i;
 const MAX_BYTES = 10 * 1024 * 1024;
 
 type Category = UploadedDraftDocument['category'];
-interface PickedDoc {
+export interface PickedDoc {
   id: string;
   category: Category;
   file: File;
@@ -42,6 +42,15 @@ interface PickedDoc {
   toMonth?: string;
   review?: DocReview;
 }
+
+/** What the upload form needs to know about the application. */
+export interface UploadContext {
+  ref: string;
+  companyName: string;
+  amount?: number;
+  einvoice?: { registered?: 'YES' | 'NO'; tin?: string };
+}
+export type EInvoice = { registered?: 'YES' | 'NO'; tin?: string };
 
 const formatFileSize = (bytes: number) =>
   bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
@@ -125,13 +134,31 @@ export function DocumentUploadLink() {
         ) : !verified ? (
           <OtpGate mobile={app.applicantMobile} onVerified={() => setVerified(true)} />
         ) : (
-          <UploadForm app={app} taskId={openTask.id} onDone={setApp} />
+          <UploadForm
+            app={app}
+            onSubmit={async (docs, einvoice) => {
+              for (const d of docs) {
+                await api.uploadDocument(app.ref, { file: d.file, bank: d.bank, fromMonth: d.fromMonth, toMonth: d.toMonth, taskId: openTask.id });
+              }
+              const updated = await api.submitDocuments(app.ref, { taskId: openTask.id, einvoice });
+              // Attach the files to the CRM lead and move it to Credit Approval in Progress.
+              const ctx = applicationCrmContext(updated, { ekyc: 'Completed' }, (sync) => {
+                api.saveApplicationCrm(app.ref, sync).catch(() => {});
+              });
+              await syncCrmLead(
+                CRM_STAGE.CREDIT_APPROVAL,
+                docs.map((d) => ({ key: d.id, fileName: d.file.name, blob: d.file })),
+                ctx
+              );
+              setApp(updated);
+            }}
+          />
         )}
     </LinkShell>
   );
 }
 
-function OtpGate({ mobile, onVerified }: { mobile?: string; onVerified: () => void }) {
+export function OtpGate({ mobile, onVerified }: { mobile?: string; onVerified: () => void }) {
   const [requestId, setRequestId] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
   const [busy, setBusy] = useState(false);
@@ -191,20 +218,18 @@ function OtpGate({ mobile, onVerified }: { mobile?: string; onVerified: () => vo
   );
 }
 
-function UploadForm({
+export function UploadForm({
   app,
-  taskId,
-  onDone,
+  onSubmit,
 }: {
-  app: TrackedApplication;
-  taskId: string;
-  onDone: (app: TrackedApplication) => void;
+  app: UploadContext;
+  onSubmit: (docs: PickedDoc[], einvoice: EInvoice) => Promise<void>;
 }) {
   const [docs, setDocs] = useState<PickedDoc[]>([]);
   const [bank, setBank] = useState('RHB Bank');
   const [fromMonth, setFromMonth] = useState('2026-06');
   const [toMonth, setToMonth] = useState('2026-11');
-  const [einvoice, setEinvoice] = useState<{ registered?: 'YES' | 'NO'; tin?: string }>(app.einvoice || {});
+  const [einvoice, setEinvoice] = useState<EInvoice>(app.einvoice || {});
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -230,7 +255,7 @@ function UploadForm({
     !einvoiceOk && 'e-Invoice TIN',
     !okIn(financialDocs) && 'financial accounts (optional, speeds up approval)',
   ].filter(Boolean) as string[];
-  const insight = okIn(bankDocs) ? cashflowInsight(app.amount, app.ref) : null;
+  const insight = okIn(bankDocs) && app.amount ? cashflowInsight(app.amount, app.ref) : null;
 
   const add = (category: Category, files: FileList | File[] | null) => {
     if (!files) return;
@@ -272,28 +297,9 @@ function UploadForm({
     setSubmitting(true);
     setError(null);
     try {
-      for (const d of docs) {
-        await api.uploadDocument(app.ref, {
-          file: d.file,
-          bank: d.bank,
-          fromMonth: d.fromMonth,
-          toMonth: d.toMonth,
-          taskId,
-        });
-      }
-      const updated = await api.submitDocuments(app.ref, { taskId, einvoice });
-      // Attach the files to the CRM lead and move it to Credit Approval in Progress.
-      const ctx = applicationCrmContext(updated, { ekyc: 'Completed' }, (sync) => {
-        api.saveApplicationCrm(app.ref, sync).catch(() => {});
-      });
-      await syncCrmLead(
-        CRM_STAGE.CREDIT_APPROVAL,
-        docs.map((d) => ({ key: d.id, fileName: d.file.name, blob: d.file })),
-        ctx
-      );
-      onDone(updated);
+      await onSubmit(docs, einvoice);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Unable to submit your documents. Please try again.');
+      setError(err instanceof Error && err.message ? err.message : 'Unable to submit your documents. Please try again.');
     } finally {
       setSubmitting(false);
     }
