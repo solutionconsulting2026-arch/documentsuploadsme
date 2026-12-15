@@ -1,0 +1,16 @@
+export const MALAYSIAN_BANKS = [
+  'RHB Bank',
+  'Maybank',
+  'CIMB Bank',
+  'Public Bank',
+  'Hong Leong Bank',
+  'AmBank',
+  'Alliance Bank',
+  'Affin Bank',
+  'Bank Islam',
+  'Bank Muamalat',
+  'OCBC Bank',
+  'UOB Malaysia',
+  'Standard Chartered',
+  'HSBC Bank',
+];
