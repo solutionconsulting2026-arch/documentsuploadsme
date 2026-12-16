@@ -12,6 +12,12 @@ const MOBILE_RE = /^(\+?60|0)1\d{8,9}$/;
 
 const DOC_LABEL = { BANK_STATEMENT: 'Bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'Financial accounts' } as const;
 const DOC_PREFIX = { BANK_STATEMENT: 'BankStatement', SSM_DOCS: 'SSM', FINANCIALS: 'Financials' } as const;
+/** Update field that takes each document type's DMS file ID (Lea_ex11_28 / _30 / _31 in the CRM). */
+const DOC_FIELD: Record<string, string> = {
+  BANK_STATEMENT: 'bankStatementFileId',
+  SSM_DOCS: 'ssmFileId',
+  FINANCIALS: 'managementAccountsFileId',
+};
 const safe = (v: string) => v.replace(/[^A-Za-z0-9.-]+/g, '_').replace(/^_+|_+$/g, '');
 
 /**
@@ -123,7 +129,7 @@ export function LeadDocumentsLink({ link }: { link: LeadLink }) {
           onSubmit={async (docs) => {
             const res = await syncToLead(
               link.leadId,
-              docs.map((d) => ({ fileName: crmFileName(d), blob: d.file })),
+              docs.map((d) => ({ fileName: crmFileName(d), blob: d.file, field: DOC_FIELD[d.category] })),
               { advance: link.advance, fields: { ekyc: 'Completed' } }
             );
             if (res.uploaded.length === 0) throw new Error('Your documents could not reach the bank. Please try again.');

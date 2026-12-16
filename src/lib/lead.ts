@@ -105,10 +105,14 @@ export interface LeadFile {
   fileName: string;
   blob?: Blob;
   dataUrl?: string;
+  /** Update field that receives this file's DMS file ID (first file of a field wins). */
+  field?: string;
 }
 
 export interface LeadSyncResult {
   uploaded: string[];
+  /** DMS file IDs returned by the upload, by field (e.g. { bankStatementFileId: 3170 }). */
+  fileIds: Record<string, number | string>;
   failed: { fileName: string; message: string }[];
   statusName?: string;
   statusError?: string;
@@ -116,14 +120,18 @@ export interface LeadSyncResult {
   notLinked?: boolean;
 }
 
-/** Attaches the files to the CRM lead, then (unless advance is off) moves the lead to its next status. */
+/**
+ * Uploads every file to the CRM's DMS first, then (unless advance is off) sends one update
+ * with the fields plus each document type's DMS file ID in its field, which maps the
+ * documents to the lead and moves it to its next status.
+ */
 export async function syncToLead(
   leadId: string,
   files: LeadFile[],
   opts: { advance: boolean; fields?: Record<string, unknown> }
 ): Promise<LeadSyncResult> {
-  if (!leadId) return { uploaded: files.map((f) => f.fileName), failed: [], notLinked: true };
-  const out: LeadSyncResult = { uploaded: [], failed: [] };
+  if (!leadId) return { uploaded: files.map((f) => f.fileName), fileIds: {}, failed: [], notLinked: true };
+  const out: LeadSyncResult = { uploaded: [], fileIds: {}, failed: [] };
   for (const f of files) {
     try {
       const source = f.blob ?? (await (await fetch(f.dataUrl!)).blob());
@@ -136,6 +144,8 @@ export async function syncToLead(
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.message || `Upload failed (HTTP ${res.status})`);
       out.uploaded.push(fileName);
+      const id = data.fileId;
+      if (f.field && !(f.field in out.fileIds) && id !== undefined && id !== null && id !== '') out.fileIds[f.field] = id;
     } catch (err) {
       out.failed.push({ fileName: f.fileName, message: err instanceof Error ? err.message : String(err) });
     }
@@ -145,7 +155,7 @@ export async function syncToLead(
       const res = await fetch(`${CRM_BASE}/api/crm/lead`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update', leadId, fields: opts.fields || {} }),
+        body: JSON.stringify({ action: 'update', leadId, fields: { ...(opts.fields || {}), ...out.fileIds } }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.message || `Status update failed (HTTP ${res.status})`);
