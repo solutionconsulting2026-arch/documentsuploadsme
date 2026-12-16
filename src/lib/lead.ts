@@ -52,14 +52,16 @@ const DOC_ALIASES: Record<string, LeadLink['docs'][number]> = {
  * link still opens and works end to end; leadId is then '' and nothing is sent to the CRM.
  */
 export function readLeadLink(search = window.location.search, hash = window.location.hash): LeadLink {
-  const params = new URLSearchParams(search);
-  const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
+  // Some CRM email editors turn '&' into ';' around merge fields (?leadid=8411;ref=...), so ';' also separates.
+  const params = new URLSearchParams(search.replace(/;/g, '&'));
+  const hashParams = new URLSearchParams(hash.replace(/^#/, '').replace(/;/g, '&'));
   const get = (re: RegExp) => {
     let value = '';
     for (const source of [params, hashParams]) for (const [k, v] of source) if (re.test(k) && v.trim()) value = v.trim();
     return value;
   };
-  const leadId = get(/^(lea?d?_?id|lead)$/i);
+  // Leading digits only, so a lead ID with junk after it (8411;ref=..., 8411%20) still links.
+  const leadId = get(/^(lea?d?_?id|lead)$/i).match(/^\d+/)?.[0] ?? '';
   const amount = Number(get(/^amount$/i).replace(/[^\d.]/g, ''));
   return {
     leadId: /^\d+$/.test(leadId) ? leadId : '',
