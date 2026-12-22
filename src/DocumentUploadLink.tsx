@@ -14,6 +14,7 @@ import {
   ReceiptText,
   Sparkles,
   Trash2,
+  Building2,
   UploadCloud,
 } from 'lucide-react';
 import { data as api, DataError as ApiClientError } from './lib/data';
@@ -49,6 +50,8 @@ export interface UploadContext {
   companyName: string;
   amount?: number;
   einvoice?: { registered?: 'YES' | 'NO'; tin?: string };
+  /** Property financing: the property valuation report is required. */
+  property?: boolean;
 }
 export type EInvoice = { registered?: 'YES' | 'NO'; tin?: string };
 
@@ -58,7 +61,8 @@ const formatFileSize = (bytes: number) =>
 /**
  * Document upload link the RM sends from the CRM once every business owner has
  * consented. The customer verifies with an OTP to the applicant mobile on file,
- * uploads bank statements, SSM documents and (optionally) financial accounts,
+ * uploads bank statements, SSM documents, the property valuation report (property
+ * financing only) and (optionally) financial accounts,
  * confirms e-Invoice readiness and submits for credit assessment.
  */
 export function DocumentUploadLink() {
@@ -135,7 +139,7 @@ export function DocumentUploadLink() {
           <OtpGate mobile={app.applicantMobile} onVerified={() => setVerified(true)} />
         ) : (
           <UploadForm
-            app={app}
+            app={{ ...app, property: String(app.product) === 'PROPERTY' }}
             onSubmit={async (docs, einvoice) => {
               for (const d of docs) {
                 await api.uploadDocument(app.ref, { file: d.file, bank: d.bank, fromMonth: d.fromMonth, toMonth: d.toMonth, taskId: openTask.id });
@@ -228,7 +232,8 @@ export function UploadForm({
   /** Re-upload: show and require only these document types (no e-Invoice step). */
   only?: Category[];
 }) {
-  const shows = (c: Category) => !only || only.includes(c);
+  const property = !!app.property;
+  const shows = (c: Category) => (only ? only.includes(c) : c !== 'VALUATION_REPORT' || property);
   const [docs, setDocs] = useState<PickedDoc[]>([]);
   const [bank, setBank] = useState('RHB Bank');
   const [fromMonth, setFromMonth] = useState('2026-06');
@@ -240,20 +245,31 @@ export function UploadForm({
   const bankDocs = docs.filter((d) => d.category === 'BANK_STATEMENT');
   const ssmDocs = docs.filter((d) => d.category === 'SSM_DOCS');
   const financialDocs = docs.filter((d) => d.category === 'FINANCIALS');
+  const valuationDocs = docs.filter((d) => d.category === 'VALUATION_REPORT');
   const tinOk = TIN_PATTERN.test((einvoice.tin || '').trim());
   const einvoiceOk = !!einvoice.registered && tinOk;
   const reviewing = docs.some((d) => !d.review);
   const blocked = docs.some((d) => d.review?.verdict === 'error');
   const canSubmit = only
     ? only.every((c) => docs.some((d) => d.category === c)) && !reviewing && !blocked
-    : bankDocs.length > 0 && ssmDocs.length > 0 && einvoiceOk && !reviewing && !blocked;
+    : bankDocs.length > 0 && ssmDocs.length > 0 && (!property || valuationDocs.length > 0) && einvoiceOk && !reviewing && !blocked;
 
   // AI readiness: required items, weighted, less any open warnings
   const okIn = (list: PickedDoc[]) => list.some((d) => d.review && d.review.verdict !== 'error');
   const warnings = docs.filter((d) => d.review?.verdict === 'warn').length;
-  const LABEL: Record<Category, string> = { BANK_STATEMENT: '6 months bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'financial accounts' };
+  const LABEL: Record<Category, string> = {
+    BANK_STATEMENT: '6 months bank statements',
+    SSM_DOCS: 'SSM documents',
+    FINANCIALS: 'financial accounts',
+    VALUATION_REPORT: 'property valuation report',
+  };
   const readiness = only
     ? Math.max(0, Math.round((only.filter((c) => okIn(docs.filter((d) => d.category === c))).length / only.length) * 100) - warnings * 5)
+    : property
+    ? Math.max(
+        0,
+        (okIn(bankDocs) ? 35 : 0) + (okIn(ssmDocs) ? 25 : 0) + (okIn(valuationDocs) ? 20 : 0) + (einvoiceOk ? 15 : 0) + (okIn(financialDocs) ? 5 : 0) - warnings * 5
+      )
     : Math.max(
     0,
     (okIn(bankDocs) ? 40 : 0) + (okIn(ssmDocs) ? 30 : 0) + (einvoiceOk ? 20 : 0) + (okIn(financialDocs) ? 10 : 0) - warnings * 5
@@ -263,6 +279,7 @@ export function UploadForm({
     : [
     !okIn(bankDocs) && '6 months bank statements',
     !okIn(ssmDocs) && 'SSM documents',
+    property && !okIn(valuationDocs) && 'property valuation report',
     !einvoiceOk && 'e-Invoice TIN',
     !okIn(financialDocs) && 'financial accounts (optional, speeds up approval)',
   ].filter(Boolean) as string[];
@@ -300,6 +317,8 @@ export function UploadForm({
       new File([`%PDF-1.4\n%${name}\n1 0 obj << /Type /Page >> endobj\n(${app.companyName})\n`], name, { type: 'application/pdf' });
     if (shows('BANK_STATEMENT') && bankDocs.length === 0) add('BANK_STATEMENT', [pdf('RHB_Operating_Account_Jun_Nov_2026.pdf')]);
     if (shows('SSM_DOCS') && ssmDocs.length === 0) add('SSM_DOCS', [pdf('SSM_Company_Profile_Section14_58.pdf')]);
+    if (shows('VALUATION_REPORT') && valuationDocs.length === 0)
+      add('VALUATION_REPORT', [pdf('Valuation_Report_KnightFrank_Lot18_SeriKembangan_Dec2026.pdf')]);
     if (only?.includes('FINANCIALS') && financialDocs.length === 0) add('FINANCIALS', [pdf('Management_Accounts_FY2025.pdf')]);
     if (!only && !einvoice.tin) setEinvoice({ registered: 'YES', tin: 'C25174510090' });
   };
@@ -372,6 +391,24 @@ export function UploadForm({
           onFiles={(f) => add('SSM_DOCS', f)}
         />
         <DocList items={ssmDocs} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
+      </DocSection>
+      )}
+
+      {shows('VALUATION_REPORT') && (
+      <DocSection
+        icon={Building2}
+        title="Property valuation report"
+        hint="Full report from a bank panel valuer, under 6 months old (PDF)"
+        count={valuationDocs.length}
+        required
+      >
+        <DropInput
+          id="upload-valuation-report"
+          accept="application/pdf,.pdf"
+          label="Upload valuation report PDF"
+          onFiles={(f) => add('VALUATION_REPORT', f)}
+        />
+        <DocList items={valuationDocs} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
       </DocSection>
       )}
 

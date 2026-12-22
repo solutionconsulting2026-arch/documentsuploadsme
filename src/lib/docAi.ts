@@ -29,6 +29,7 @@ export interface DocReview {
 const TYPE_RULES: { type: Category; label: string; re: RegExp }[] = [
   { type: 'BANK_STATEMENT', label: 'Bank statement', re: /(statement|penyata|account|akaun|current a\/?c|operating|casa|bank)/i },
   { type: 'SSM_DOCS', label: 'SSM document', re: /(ssm|section ?1[47]|section ?58|seksyen|form ?(9|24|49)|company profile|business profile|superform|maklumat syarikat)/i },
+  { type: 'VALUATION_REPORT', label: 'Valuation report', re: /(valuation|valuer|penilaian|market value|forced sale|open market|nilai pasaran)/i },
   { type: 'FINANCIALS', label: 'Financial accounts', re: /(financial|audited|management account|balance sheet|profit|p&l|income statement|penyata kewangan)/i },
 ];
 
@@ -114,10 +115,22 @@ export async function reviewDocument(
     if (named.length === 2) findings.push({ label: 'Months in file name', detail: `${named.map((m) => m[0].toUpperCase() + m.slice(1)).join(' to ')}`, verdict: 'ok' });
   }
 
+  if (section === 'VALUATION_REPORT') {
+    const valuer = /(knight frank|henry butcher|cbre|savills|rahim ?& ?co|jones lang|jll|zerin|nawawi tie leung|raine ?& ?horne|ppc international)/i.exec(haystack)?.[1];
+    if (valuer) findings.push({ label: 'Valuer', detail: `${valuer.replace(/\b\w/g, (c) => c.toUpperCase())} (bank panel)`, verdict: 'ok' });
+    else findings.push({ label: 'Valuer', detail: 'Valuer not recognised. The bank confirms it is a panel valuer.', verdict: 'warn' });
+    const mv = /market value[^\d]{0,40}(?:RM\s?)?([\d,]{6,})/i.exec(haystack)?.[1];
+    if (mv) findings.push({ label: 'Market value', detail: `RM ${mv} read from the report`, verdict: 'ok' });
+    if (/forced sale/i.test(haystack)) findings.push({ label: 'Forced-sale value', detail: 'Stated in the report', verdict: 'ok' });
+    const yr = [...haystack.matchAll(/\b(20\d{2})\b/g)].map((m) => Number(m[1])).filter((y) => y <= new Date().getFullYear()).sort().pop();
+    if (yr && new Date().getFullYear() - yr >= 1)
+      findings.push({ label: 'Report date', detail: `Latest year in the report is ${yr}. Reports must be under 6 months old.`, verdict: 'warn' });
+  }
+
   if (ctx.companyName) {
     const key = ctx.companyName.replace(/\b(sdn|bhd|berhad|plt|enterprise)\b\.?/gi, '').trim().split(/\s+/)[0];
     if (key && new RegExp(key, 'i').test(text))
-      findings.push({ label: 'Account name', detail: `Matches ${ctx.companyName}`, verdict: 'ok' });
+      findings.push({ label: section === 'BANK_STATEMENT' ? 'Account name' : 'Company name', detail: `Matches ${ctx.companyName}`, verdict: 'ok' });
   }
 
   const verdict: Verdict = findings.some((f) => f.verdict === 'error') ? 'error' : findings.some((f) => f.verdict === 'warn') ? 'warn' : 'ok';

@@ -10,13 +10,14 @@ import { syncToLead, type LeadLink, type LeadSyncResult } from './lib/lead';
 
 const MOBILE_RE = /^(\+?60|0)1\d{8,9}$/;
 
-const DOC_LABEL = { BANK_STATEMENT: 'Bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'Financial accounts' } as const;
-const DOC_PREFIX = { BANK_STATEMENT: 'BankStatement', SSM_DOCS: 'SSM', FINANCIALS: 'Financials' } as const;
-/** Update field that takes each document type's DMS file ID (Lea_ex11_28 / _30 / _31 in the CRM). */
+const DOC_LABEL = { BANK_STATEMENT: 'Bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'Financial accounts', VALUATION_REPORT: 'Property valuation report' } as const;
+const DOC_PREFIX = { BANK_STATEMENT: 'BankStatement', SSM_DOCS: 'SSM', FINANCIALS: 'Financials', VALUATION_REPORT: 'ValuationReport' } as const;
+/** Update field that takes each document type's DMS file ID (Lea_ex11_28 / _30 / _31 in the CRM; valuation report not mapped yet). */
 const DOC_FIELD: Record<string, string> = {
   BANK_STATEMENT: 'bankStatementFileId',
   SSM_DOCS: 'ssmFileId',
   FINANCIALS: 'managementAccountsFileId',
+  VALUATION_REPORT: 'valuationReportFileId',
 };
 const safe = (v: string) => v.replace(/[^A-Za-z0-9.-]+/g, '_').replace(/^_+|_+$/g, '');
 
@@ -33,7 +34,8 @@ const crmFileName = (d: PickedDoc) =>
 
 /**
  * Document upload opened from the CRM with ?leadid=. After an OTP the customer
- * uploads bank statements, SSM documents and financials (AI-reviewed). The files
+ * uploads bank statements, SSM documents, financials and, for property financing,
+ * the property valuation report (AI-reviewed). The files
  * are attached to the CRM lead, which then moves to its next status unless the
  * link says advance=0.
  */
@@ -124,7 +126,7 @@ export function LeadDocumentsLink({ link }: { link: LeadLink }) {
         <OtpGate mobile={mobile} onVerified={() => setVerified(true)} />
       ) : (
         <UploadForm
-          app={{ ref: link.leadId || 'online', companyName: company, amount: link.amount }}
+          app={{ ref: link.leadId || 'online', companyName: company, amount: link.amount, property: link.property }}
           only={link.docs.length ? link.docs : undefined}
           onSubmit={async (docs) => {
             const res = await syncToLead(
