@@ -4,7 +4,7 @@ export type Step = 'product' | 'business' | 'details' | 'review' | 'submitted';
 
 export interface UploadedDraftDocument {
   id: string;
-  category: 'BANK_STATEMENT' | 'SSM_DOCS' | 'FINANCIALS' | 'VALUATION_REPORT';
+  category: 'BANK_STATEMENT' | 'SSM_DOCS' | 'FINANCIALS';
   fileName: string;
   sizeBytes: number;
   bank?: string;
