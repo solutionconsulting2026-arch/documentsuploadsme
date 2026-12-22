@@ -7,16 +7,31 @@ import { Field, inputBaseClass } from './components/Field';
 import { OtpGate, UploadForm, type PickedDoc } from './DocumentUploadLink';
 import { formatRM } from './lib/format';
 import { syncToLead, type LeadLink, type LeadSyncResult } from './lib/lead';
+import { PROPERTY_DOCS } from './lib/propertyDocs';
 
 const MOBILE_RE = /^(\+?60|0)1\d{8,9}$/;
 
-const DOC_LABEL = { BANK_STATEMENT: 'Bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'Financial accounts' } as const;
-const DOC_PREFIX = { BANK_STATEMENT: 'BankStatement', SSM_DOCS: 'SSM', FINANCIALS: 'Financials' } as const;
-/** Update field that takes each document type's DMS file ID (Lea_ex11_28 / _30 / _31 in the CRM). */
+const DOC_LABEL: Record<string, string> = {
+  BANK_STATEMENT: 'Bank statements',
+  SSM_DOCS: 'SSM documents',
+  FINANCIALS: 'Financial accounts',
+  ...Object.fromEntries(PROPERTY_DOCS.map((d) => [d.category, d.label])),
+};
+const DOC_PREFIX: Record<string, string> = {
+  BANK_STATEMENT: 'BankStatement',
+  SSM_DOCS: 'SSM',
+  FINANCIALS: 'Financials',
+  ...Object.fromEntries(PROPERTY_DOCS.map((d) => [d.category, d.prefix])),
+};
+/**
+ * Update field that takes each document type's DMS file ID (Lea_ex11_28 / _30 / _31 in the CRM).
+ * Property document keys are ignored by the CRM proxy until their CRM fields are mapped.
+ */
 const DOC_FIELD: Record<string, string> = {
   BANK_STATEMENT: 'bankStatementFileId',
   SSM_DOCS: 'ssmFileId',
   FINANCIALS: 'managementAccountsFileId',
+  ...Object.fromEntries(PROPERTY_DOCS.map((d) => [d.category, d.field])),
 };
 const safe = (v: string) => v.replace(/[^A-Za-z0-9.-]+/g, '_').replace(/^_+|_+$/g, '');
 

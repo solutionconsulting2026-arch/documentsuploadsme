@@ -10,6 +10,7 @@ import type { UploadedDraftDocument } from '../types';
  */
 
 type Category = UploadedDraftDocument['category'];
+import { PROPERTY_DOCS } from './propertyDocs';
 export type Verdict = 'ok' | 'warn' | 'error';
 
 export interface DocFinding {
@@ -29,6 +30,7 @@ export interface DocReview {
 const TYPE_RULES: { type: Category; label: string; re: RegExp }[] = [
   { type: 'BANK_STATEMENT', label: 'Bank statement', re: /(statement|penyata|account|akaun|current a\/?c|operating|casa|bank)/i },
   { type: 'SSM_DOCS', label: 'SSM document', re: /(ssm|section ?1[47]|section ?58|seksyen|form ?(9|24|49)|company profile|business profile|superform|maklumat syarikat)/i },
+  ...PROPERTY_DOCS.map((d) => ({ type: d.category as Category, label: d.label, re: d.re })),
   { type: 'FINANCIALS', label: 'Financial accounts', re: /(financial|audited|management account|balance sheet|profit|p&l|income statement|penyata kewangan)/i },
 ];
 
@@ -117,7 +119,7 @@ export async function reviewDocument(
   if (ctx.companyName) {
     const key = ctx.companyName.replace(/\b(sdn|bhd|berhad|plt|enterprise)\b\.?/gi, '').trim().split(/\s+/)[0];
     if (key && new RegExp(key, 'i').test(text))
-      findings.push({ label: 'Account name', detail: `Matches ${ctx.companyName}`, verdict: 'ok' });
+      findings.push({ label: section === 'BANK_STATEMENT' ? 'Account name' : 'Company name', detail: `Matches ${ctx.companyName}`, verdict: 'ok' });
   }
 
   const verdict: Verdict = findings.some((f) => f.verdict === 'error') ? 'error' : findings.some((f) => f.verdict === 'warn') ? 'warn' : 'ok';

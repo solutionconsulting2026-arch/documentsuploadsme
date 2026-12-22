@@ -15,7 +15,9 @@ import {
   Sparkles,
   Trash2,
   UploadCloud,
+  Building2,
 } from 'lucide-react';
+import { PROPERTY_DOCS } from './lib/propertyDocs';
 import { data as api, DataError as ApiClientError } from './lib/data';
 import { CRM_STAGE, applicationCrmContext, syncCrmLead } from './lib/crm';
 import { DEMO_MODE, formatRM, maskMobile } from './lib/format';
@@ -240,6 +242,7 @@ export function UploadForm({
   const bankDocs = docs.filter((d) => d.category === 'BANK_STATEMENT');
   const ssmDocs = docs.filter((d) => d.category === 'SSM_DOCS');
   const financialDocs = docs.filter((d) => d.category === 'FINANCIALS');
+  const propertyCount = docs.filter((d) => PROPERTY_DOCS.some((p) => p.category === d.category)).length;
   const tinOk = TIN_PATTERN.test((einvoice.tin || '').trim());
   const einvoiceOk = !!einvoice.registered && tinOk;
   const reviewing = docs.some((d) => !d.review);
@@ -251,7 +254,12 @@ export function UploadForm({
   // AI readiness: required items, weighted, less any open warnings
   const okIn = (list: PickedDoc[]) => list.some((d) => d.review && d.review.verdict !== 'error');
   const warnings = docs.filter((d) => d.review?.verdict === 'warn').length;
-  const LABEL: Record<Category, string> = { BANK_STATEMENT: '6 months bank statements', SSM_DOCS: 'SSM documents', FINANCIALS: 'financial accounts' };
+  const LABEL: Record<Category, string> = {
+    BANK_STATEMENT: '6 months bank statements',
+    SSM_DOCS: 'SSM documents',
+    FINANCIALS: 'financial accounts',
+    ...(Object.fromEntries(PROPERTY_DOCS.map((d) => [d.category, d.label])) as Record<(typeof PROPERTY_DOCS)[number]['category'], string>),
+  };
   const readiness = only
     ? Math.max(0, Math.round((only.filter((c) => okIn(docs.filter((d) => d.category === c))).length / only.length) * 100) - warnings * 5)
     : Math.max(
@@ -384,6 +392,55 @@ export function UploadForm({
           onFiles={(f) => add('FINANCIALS', f)}
         />
         <DocList items={financialDocs} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
+      </DocSection>
+      )}
+
+      {!only && (
+      <DocSection
+        icon={Building2}
+        title="Property documents"
+        hint="Optional · for property financing or property offered as collateral"
+        count={propertyCount}
+      >
+        <ul className="divide-y divide-line rounded-xl border border-line">
+          {PROPERTY_DOCS.map((p) => {
+            const items = docs.filter((d) => d.category === p.category);
+            const inputId = `upload-${p.category.toLowerCase().replace(/_/g, '-')}`;
+            return (
+              <li key={p.category} className="p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-14 font-medium text-ink">
+                      {p.label}
+                      {items.length > 0 && <CheckCircle2 className="ml-1.5 inline h-4 w-4 text-success align-[-2px]" aria-label="Uploaded" />}
+                    </p>
+                    <p className="text-12 text-muted mt-0.5">{p.hint}</p>
+                  </div>
+                  <label
+                    htmlFor={inputId}
+                    className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-12 font-medium text-primary cursor-pointer hover:border-primary hover:bg-primary/5"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
+                    Upload
+                    <input
+                      id={inputId}
+                      type="file"
+                      multiple
+                      accept="application/pdf,image/*,.pdf,.jpg,.jpeg,.png"
+                      className="sr-only"
+                      aria-label={`Upload ${p.label}`}
+                      onChange={(e) => {
+                        add(p.category, e.target.files);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+                <DocList items={items} onRemove={(id) => setDocs((d) => d.filter((x) => x.id !== id))} />
+              </li>
+            );
+          })}
+        </ul>
       </DocSection>
       )}
 
