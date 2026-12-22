@@ -4,7 +4,6 @@
  *   https://<host>/?leadid=8990
  *
  * Optional parameters pre-fill the screen: name, mykad, mobile, company, amount.
- * product=property adds the property valuation report (required) to the upload.
  * advance=0 attaches files to the lead without moving its status (for example
  * when several business owners each get a consent link and only the last one
  * should move the lead on).
@@ -32,10 +31,8 @@ export interface LeadLink {
   company: string;
   amount?: number;
   advance: boolean;
-  /** Property financing (product=property): the property valuation report is also collected. */
-  property: boolean;
-  /** Re-upload: only these document types were requested (docs=bank,ssm,fin,valuation). Empty = full upload. */
-  docs: ('BANK_STATEMENT' | 'SSM_DOCS' | 'FINANCIALS' | 'VALUATION_REPORT')[];
+  /** Re-upload: only these document types were requested (docs=bank,ssm,fin). Empty = full upload. */
+  docs: ('BANK_STATEMENT' | 'SSM_DOCS' | 'FINANCIALS')[];
   /** Optional note from the RM explaining the re-upload (note=…). */
   note: string;
 }
@@ -48,9 +45,6 @@ const DOC_ALIASES: Record<string, LeadLink['docs'][number]> = {
   fin: 'FINANCIALS',
   financials: 'FINANCIALS',
   accounts: 'FINANCIALS',
-  valuation: 'VALUATION_REPORT',
-  val: 'VALUATION_REPORT',
-  valuationreport: 'VALUATION_REPORT',
 };
 
 /**
@@ -69,17 +63,6 @@ export function readLeadLink(search = window.location.search, hash = window.loca
   // Leading digits only, so a lead ID with junk after it (8411;ref=..., 8411%20) still links.
   const leadId = get(/^(lea?d?_?id|lead)$/i).match(/^\d+/)?.[0] ?? '';
   const amount = Number(get(/^amount$/i).replace(/[^\d.]/g, ''));
-  const docs = [
-    ...new Set(
-      get(/^docs?$/i)
-        .toLowerCase()
-        .split(/[,\s]+/)
-        .map((d) => DOC_ALIASES[d])
-        .filter((d): d is LeadLink['docs'][number] => !!d)
-    ),
-  ];
-  const property =
-    /property|hartanah/i.test(get(/^(product|loan|facility|type)$/i)) || /^(1|y|yes|true)$/i.test(get(/^property$/i)) || docs.includes('VALUATION_REPORT');
   return {
     leadId: /^\d+$/.test(leadId) ? leadId : '',
     name: get(/^name$/i).slice(0, 80),
@@ -88,8 +71,15 @@ export function readLeadLink(search = window.location.search, hash = window.loca
     company: get(/^company$/i).slice(0, 120),
     amount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
     advance: get(/^advance$/i) !== '0',
-    property,
-    docs,
+    docs: [
+      ...new Set(
+        get(/^docs?$/i)
+          .toLowerCase()
+          .split(/[,\s]+/)
+          .map((d) => DOC_ALIASES[d])
+          .filter((d): d is LeadLink['docs'][number] => !!d)
+      ),
+    ],
     note: get(/^(note|reason)$/i).slice(0, 160),
   };
 }
